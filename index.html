@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AURIC PULSE</title>
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0e14;color:#e6e8ee;font-family:system-ui,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#11151d;border-bottom:1px solid #1d2330}
+h1{font-size:16px;margin:0;color:#e8c872;letter-spacing:2px}.badge{background:#2a2410;color:#e8c872;padding:3px 8px;border-radius:10px;font-size:11px}
+.bar{display:flex;gap:6px;overflow-x:auto;padding:8px 10px}
+button{background:#161b26;color:#c9cdd8;border:1px solid #232a3a;padding:6px 11px;border-radius:8px;font-size:12px;white-space:nowrap}
+button.on{background:#e8c872;color:#111;border-color:#e8c872}
+#chart{height:46vh;margin:0 6px}
+#feed{font-size:11px;padding:2px 12px;color:#9aa3b5}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:8px 10px}
+.card{background:#11151d;border:1px solid #1d2330;border-radius:10px;padding:10px;font-size:12px}
+.card b{display:block;font-size:16px;margin-top:3px}
+.buy{color:#3ddc97}.sell{color:#ff5c6c}.warn{color:#ffb454}
+#log{font-size:11px;color:#9aa3b5;max-height:110px;overflow:auto}
+</style></head><body>
+<header><h1>AURIC PULSE</h1><span class="badge">DEMO MODE</span></header>
+<div class="bar" id="pairs"></div>
+<div class="bar" id="tfs"></div>
+<div id="feed">Loading...</div>
+<div id="chart"></div>
+<div class="grid">
+<div class="card">Signal<b id="sig">-</b><span id="sigd"></span></div>
+<div class="card">Paper PnL<b id="pnl">0.0 R</b><span id="wr"></span></div>
+<div class="card">Backtest<b id="bt">-</b><span id="btd"></span></div>
+<div class="card">AI tuning<b id="ai">-</b><span id="aid"></span></div>
+</div>
+<div class="card" style="margin:0 10px 14px"><div id="log"></div></div>
+<script>
+const BQ='https://biquote.io/api/';
+const PAIRS={BTC:{b:'BTCUSDT',q:'BTCUSD',base:95000},ETH:{b:'ETHUSDT',q:'ETHUSD',base:3400},'XAU/USD':{q:'XAUUSD',base:2650},'EUR/USD':{q:'EURUSD',base:1.08},'GBP/USD':{q:'GBPUSD',base:1.27},'USD/JPY':{q:'USDJPY',base:150},NAS100:{q:'NAS100',base:21000}};
+const TF={'1m':1,'5m':5,'15m':15,'1h':60,'4h':240,'1D':1440};
+const BTF={'1m':'1m','5m':'5m','15m':'15m','1h':'1h','4h':'4h','1D':'1d'};
+const DEFAULT_PARAMS={fast:9,slow:21,rsi:14,atr:1.5,rr:2};
+let pair='XAU/USD',tf='15m',candles=[],loading=false,simulated=false;
+let params=JSON.parse(localStorage.ap3||JSON.stringify(DEFAULT_PARAMS));
+let paper=JSON.parse(localStorage.paper3||'{"pnl":0,"w":0,"n":0,"open":null}');
+
+const chart=LightweightCharts.createChart(document.getElementById('chart'),{layout:{background:{color:'#0b0e14'},textColor:'#9aa3b5'},grid:{vertLines:{color:'#141925'},horzLines:{color:'#141925'}},timeScale:{timeVisible:true,secondsVisible:false},crosshair:{mode:0},autoSize:true});
+const series=chart.addCandlestickSeries({upColor:'#3ddc97',downColor:'#ff5c6c',borderVisible:false,wickUpColor:'#3ddc97',wickDownColor:'#ff5c6c'});
+const fl=chart.addLineSeries({color:'#e8c872',lineWidth:1,priceLineVisible:false}),sl=chart.addLineSeries({color:'#6aa9ff',lineWidth:1,priceLineVisible:false});
+
+function log(t){const l=document.getElementById('log');l.innerHTML=new Date().toLocaleTimeString()+' '+t+'<br>'+l.innerHTML}
+function mk(id,list,cur,fn){const d=document.getElementById(id);d.innerHTML='';list.forEach(k=>{const b=document.createElement('button');b.textContent=k;if(k==cur)b.className='on';b.onclick=()=>{fn(k);mk(id,list,k,fn)};d.appendChild(b)})}
+function num(v){return v==null?NaN:+v}
+function saveParams(){localStorage.ap3=JSON.stringify(params)}
+function savePaper(){localStorage.paper3=JSON.stringify(paper)}
+
+function norm(rows){
+ if(!Array.isArray(rows)){rows=rows&&(rows.candles||rows.data||rows.bars||rows.items||rows.result)}
+ if(!Array.isArray(rows))return [];
+ const out=rows.map(r=>{
+  if(Array.isArray(r))return {time:Math.floor(+r[0]/(r[0]>1e11?1000:1)),open:num(r[1]),high:num(r[2]),low:num(r[3]),close:num(r[4])};
+  let t=r.time??r.t??r.timestamp??r.openTime??r.date??r.dateTime;
+  if(typeof t=='string')t=Date.parse(t);
+  if(t>1e11)t=t/1000;
+  return {time:Math.floor(t),open:num(r.open??r.o),high:num(r.high??r.h),low:num(r.low??r.l),close:num(r.close??r.c)}});
+ const ok=out.filter(c=>c.time&&c.open&&c.high&&c.low&&c.close).sort((a,b)=>a.time-b.time);
+ return ok.filter((c,i)=>i==0||c.time>ok[i-1].time);
+}
+async function getJSON(u){const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()}
+async function fetchCandles(){
+ const P=PAIRS[pair];
+ if(P.b){try{const j=await getJSON(`https://api.binance.com/api/v3/klines?symbol=${P.b}&interval=${BTF[tf]}&limit=1000`);const c=norm(j);if(c.length>50)return {c,src:'Binance live'}}catch(e){}}
+ try{const j=await getJSON(`${BQ}${P.q}/ohlc?interval=${BTF[tf]}&limit=500`);const c=norm(j);if(c.length>50)return {c,src:'Biquote live (MT5 feed)'}}catch(e){}
+ return {c:fake(P.base),src:'SIMULATED'}
+}
+function fake(base){let p=base,t=Math.floor(Date.now()/1000)-600*TF[tf]*60,o=[];for(let i=0;i<600;i++){const c=p*(1+(Math.random()-.5)*.004);o.push({time:t+i*TF[tf]*60,open:p,high:Math.max(p,c)*1.001,low:Math.min(p,c)*.999,close:c});p=c}return o}
+
+async function load(first){
+ if(loading)return;loading=true;
+ const f=document.getElementById('feed');if(first)f.textContent='Loading '+pair+'...';
+ try{
+  const {c,src}=await fetchCandles();candles=c;simulated=(src=='SIMULATED');
+  f.innerHTML=simulated?'<span class="warn">Feed unavailable for '+pair+'. Showing SIMULATED data. Signals and paper trades are disabled.</span>':'Source: '+src+' | updated '+new Date().toLocaleTimeString();
+  series.setData(candles);
+  if(first)chart.timeScale().fitContent();
+  run();
+ }catch(e){f.textContent='Error: '+e.message}
+ loading=false}
+
+function ema(a,n){const k=2/(n+1);let e=a[0];return a.map(v=>e=v*k+e*(1-k))}
+function rsi(a,n){let g=0,l=0,o=[50];for(let i=1;i<a.length;i++){const d=a[i]-a[i-1];g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n;o.push(l==0?100:100-100/(1+g/l))}return o}
+function atr(c,n){let a=0,o=[0];for(let i=1;i<c.length;i++){const tr=Math.max(c[i].high-c[i].low,Math.abs(c[i].high-c[i-1].close),Math.abs(c[i].low-c[i-1].close));a=(a*(n-1)+tr)/n;o.push(a)}return o}
+function signals(c,p){const cl=c.map(x=>x.close),f=ema(cl,p.fast),s=ema(cl,p.slow),r=rsi(cl,p.rsi),a=atr(c,14),out=[];
+ for(let i=30;i<c.length;i++){let d=0;
+  if(f[i-1]<=s[i-1]&&f[i]>s[i]&&r[i]>50&&r[i]<75)d=1;
+  if(f[i-1]>=s[i-1]&&f[i]<s[i]&&r[i]<50&&r[i]>25)d=-1;
+  if(d)out.push({i,d,entry:cl[i],sl:cl[i]-d*a[i]*p.atr,tp:cl[i]+d*a[i]*p.atr*p.rr})}
+ return {out,f,s}}
+function backtest(c,p){const {out}=signals(c,p);let n=0,w=0,eq=0,peak=0,dd=0;
+ for(const s of out){for(let j=s.i+1;j<c.length&&j<s.i+200;j++){const hitSL=s.d==1?c[j].low<=s.sl:c[j].high>=s.sl,hitTP=s.d==1?c[j].high>=s.tp:c[j].low<=s.tp;
+  if(hitSL||hitTP){const R=hitSL?-1:p.rr;n++;if(R>0)w++;eq+=R;peak=Math.max(peak,eq);dd=Math.min(dd,eq-peak);break}}}
+ return {pnl:eq,n,wr:n?w/n:0,dd}}
+
+function run(){
+ const {out,f,s}=signals(candles,params);
+ fl.setData(candles.map((c,i)=>({time:c.time,value:f[i]})));sl.setData(candles.map((c,i)=>({time:c.time,value:s[i]})));
+ series.setMarkers(out.slice(-30).map(x=>({time:candles[x.i].time,position:x.d>0?'belowBar':'aboveBar',color:x.d>0?'#3ddc97':'#ff5c6c',shape:x.d>0?'arrowUp':'arrowDown'})));
+ const last=out[out.length-1],el=document.getElementById('sig');
+ if(simulated){el.textContent='NO DATA';el.className='warn';document.getElementById('sigd').textContent='Simulated feed, signals disabled'}
+ else if(last&&last.i>=candles.length-3){el.textContent=last.d>0?'BUY':'SELL';el.className=last.d>0?'buy':'sell';document.getElementById('sigd').textContent=`Entry ${last.entry.toFixed(4)} SL ${last.sl.toFixed(4)} TP ${last.tp.toFixed(4)}`}
+ else{el.textContent='WAIT';el.className='';document.getElementById('sigd').textContent='No fresh setup'}
+ const b=backtest(candles,params);
+ document.getElementById('bt').textContent=b.pnl.toFixed(1)+' R';
+ document.getElementById('btd').textContent=`${b.n} trades, win ${(b.wr*100).toFixed(0)}%, max DD ${b.dd.toFixed(1)}R`;
+ if(!simulated)forward();
+ show()}
+
+// FIX: open trade stores its own pair and timeframe; SL/TP checked against candle high/low
+function forward(){
+ if(paper.open&&(paper.open.pair!==pair||paper.open.tf!==tf)){show();return}
+ if(paper.open){
+  const o=paper.open;
+  for(const c of candles){
+   if(c.time<=o.time)continue;
+   const hitSL=o.d==1?c.low<=o.sl:c.high>=o.sl,hitTP=o.d==1?c.high>=o.tp:c.low<=o.tp;
+   if(hitSL||hitTP){const R=hitSL?-1:o.rr;paper.pnl+=R;paper.n++;if(R>0)paper.w++;paper.open=null;log('Paper trade closed '+R+'R on '+o.pair);break}
+  }
+ }
+ if(!paper.open){
+  const {out}=signals(candles,params),l=out[out.length-1];
+  if(l&&l.i>=candles.length-2){
+   paper.open={...l,pair,tf,time:candles[l.i].time,rr:params.rr};
+   log('Paper trade opened '+(l.d>0?'BUY':'SELL')+' on '+pair+' at '+l.entry.toFixed(4))
+  }
+ }
+ savePaper()}
+
+function show(){
+ document.getElementById('pnl').textContent=paper.pnl.toFixed(1)+' R';
+ document.getElementById('wr').textContent=`${paper.n} trades, win ${paper.n?(paper.w/paper.n*100).toFixed(0):0}%`+(paper.open?` | open: ${paper.open.pair} ${paper.open.tf}`:'');
+ document.getElementById('ai').textContent=`${params.fast}/${params.slow}`;
+ document.getElementById('aid').textContent=`RSI ${params.rsi}, ATR x${(+params.atr).toFixed(1)}, RR ${(+params.rr).toFixed(1)}`}
+
+// FIX: honest tuning. Pick best on TRAIN only, then check once on untouched TEST.
+function tune(){
+ if(candles.length<200||simulated)return;
+ const cut=Math.floor(candles.length*.7),train=candles.slice(0,cut),test=candles.slice(cut);
+ let best=null,bestTrain=backtest(train,params).pnl,tried=0;
+ for(let k=0;k<40;k++){
+  const p={fast:5+Math.floor(Math.random()*10),slow:15+Math.floor(Math.random()*40),rsi:10+Math.floor(Math.random()*8),atr:1+Math.random()*1.5,rr:1.5+Math.random()*1.5};
+  if(p.fast>=p.slow)continue;tried++;
+  const a=backtest(train,p);
+  if(a.n>=8&&a.pnl>bestTrain){best=p;bestTrain=a.pnl}
+ }
+ if(best){
+  const t=backtest(test,best),cur=backtest(test,params);
+  if(t.pnl>0&&t.pnl>cur.pnl&&t.n>=5){params=best;saveParams();log('Tuning: new settings accepted, confirmed on unseen data ('+t.pnl.toFixed(1)+'R)')}
+  else log('Tuning: best of '+tried+' failed on unseen data, keeping current')
+ }else log('Tuning: tried '+tried+' sets, none beat current on training data');
+ run()}
+
+mk('pairs',Object.keys(PAIRS),pair,k=>{pair=k;load(true)});
+mk('tfs',Object.keys(TF),tf,k=>{tf=k;load(true)});
+load(true);setInterval(()=>load(false),20000);setInterval(tune,3600000);
+log('Started. Tuning runs hourly in this demo. True daily retraining needs a server.');
+</script></body></html>
