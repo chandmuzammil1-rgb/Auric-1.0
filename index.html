@@ -4,14 +4,14 @@
 <title>AURIC PULSE PRO</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#0b0e14;color:#e6e8ee;font-family:system-ui,sans-serif;padding-bottom:30px}
+body{margin:0;background:#0b0e14;color:#e6e8ee;font-family:system-ui,sans-serif;padding-bottom:40px}
 header{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#11151d;border-bottom:1px solid #1d2330}
 h1{font-size:16px;margin:0;color:#e8c872;letter-spacing:2px}
 .badge{background:#2a2410;color:#e8c872;padding:3px 8px;border-radius:10px;font-size:11px}
 .bar{display:flex;gap:6px;overflow-x:auto;padding:8px 10px}
 button{background:#161b26;color:#c9cdd8;border:1px solid #232a3a;padding:7px 12px;border-radius:8px;font-size:12px;white-space:nowrap;cursor:pointer}
 button.on{background:#e8c872;color:#111;border-color:#e8c872}
-#tv{height:420px;margin:0 6px;border-radius:10px;overflow:hidden;background:#0b0e14}
+#tv{height:380px;margin:0 6px;border-radius:10px;overflow:hidden;background:#0b0e14}
 #feed{font-size:11px;padding:6px 12px;color:#9aa3b5}
 .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;padding:8px 10px}
 .card{background:#11151d;border:1px solid #1d2330;border-radius:10px;padding:10px;font-size:12px;color:#9aa3b5}
@@ -23,62 +23,52 @@ button.on{background:#e8c872;color:#111;border-color:#e8c872}
 .row{display:flex;justify-content:space-between;font-size:11px;padding:3px 0;border-bottom:1px solid #1a2030}
 #log{font-size:11px;max-height:130px;overflow:auto}
 </style></head><body>
-<header><h1>AURIC PULSE PRO</h1><span class="badge">DEMO MODE</span></header>
+<header><h1>AURIC PULSE PRO</h1><span class="badge">DEMO ONLY</span></header>
 <div class="bar" id="pairs"></div>
 <div class="bar" id="tfs"></div>
 <div id="tv"></div>
 <div id="feed">Loading...</div>
-
 <div class="grid">
- <div class="card full">
-  Market momentum
-  <b id="mom">-</b>
-  <div class="meter"><div id="momBar"></div></div>
-  <div style="display:flex;justify-content:space-between"><span class="sell">SELL</span><span class="buy">BUY</span></div>
- </div>
+ <div class="card full">Market momentum<b id="mom">-</b><div class="meter"><div id="momBar"></div></div>
+  <div style="display:flex;justify-content:space-between"><span class="sell">SELL</span><span class="buy">BUY</span></div></div>
  <div class="card">Signal<b id="sig">-</b><span id="sigd"></span></div>
  <div class="card">Live price<b id="px">-</b><span id="pxd"></span></div>
- <div class="card">Paper PnL<b id="pnl">0.0 R</b><span id="wr"></span></div>
- <div class="card">Backtest<b id="bt">-</b><span id="btd"></span></div>
  <div class="card full">Open paper trade<b id="op">None</b><span id="opd"></span></div>
- <div class="card full">Analysis (6 factors)<div id="factors"></div></div>
+ <div class="card">BACKTEST (past data)<b id="bt">-</b><span id="btd"></span></div>
+ <div class="card">FORWARD TEST (live, paper)<b id="pnl">0.0 R</b><span id="wr"></span></div>
+ <div class="card full">Analysis<div id="factors"></div></div>
+ <div class="card full">Extra market data<div id="extra">Loading...</div></div>
  <div class="card full">Auto tuning<b id="ai">-</b><span id="aid"></span></div>
- <div class="card full"><div id="log"></div></div>
+ <div class="card full"><button onclick="resetPaper()">Reset forward test</button> <button onclick="tune()">Tune now</button><div id="log" style="margin-top:8px"></div></div>
 </div>
-
 <script src="https://s3.tradingview.com/tv.js"></script>
 <script>
-// ---------- Config ----------
-// tv = TradingView symbol (live chart). b = Binance symbol (live prices for our analysis). q = backup feed.
 const PAIRS={
- 'XAU/USD':{tv:'OANDA:XAUUSD',q:'XAUUSD',dec:2},
- 'BTC':{tv:'BINANCE:BTCUSDT',b:'BTCUSDT',dec:2},
- 'ETH':{tv:'BINANCE:ETHUSDT',b:'ETHUSDT',dec:2},
- 'EUR/USD':{tv:'OANDA:EURUSD',q:'EURUSD',dec:5},
- 'GBP/USD':{tv:'OANDA:GBPUSD',q:'GBPUSD',dec:5},
- 'USD/JPY':{tv:'OANDA:USDJPY',q:'USDJPY',dec:3},
- 'NAS100':{tv:'OANDA:NAS100USD',q:'NAS100',dec:1}
+ 'XAU/USD':{tv:'OANDA:XAUUSD',q:'XAUUSD',dec:2,kind:'gold'},
+ 'BTC':{tv:'BINANCE:BTCUSDT',b:'BTCUSDT',dec:2,kind:'crypto'},
+ 'ETH':{tv:'BINANCE:ETHUSDT',b:'ETHUSDT',dec:2,kind:'crypto'},
+ 'EUR/USD':{tv:'OANDA:EURUSD',q:'EURUSD',dec:5,kind:'fx'},
+ 'GBP/USD':{tv:'OANDA:GBPUSD',q:'GBPUSD',dec:5,kind:'fx'},
+ 'USD/JPY':{tv:'OANDA:USDJPY',q:'USDJPY',dec:3,kind:'fx'},
+ 'NAS100':{tv:'OANDA:NAS100USD',q:'NAS100',dec:1,kind:'index'}
 };
 const TF={'1m':{tv:'1',b:'1m'},'5m':{tv:'5',b:'5m'},'15m':{tv:'15',b:'15m'},'1h':{tv:'60',b:'1h'},'4h':{tv:'240',b:'4h'},'1D':{tv:'D',b:'1d'}};
 const DEF={fast:9,slow:21,rsi:14,atr:1.5,rr:2,thr:40};
-let pair='XAU/USD',tf='15m',candles=[],source='',loading=false,ws=null;
-let params=JSON.parse(localStorage.apPro1||JSON.stringify(DEF));
-let paper=JSON.parse(localStorage.paperPro1||'{"pnl":0,"w":0,"n":0,"open":null}');
-
-// ---------- UI helpers ----------
-function log(t){const l=document.getElementById('log');l.innerHTML=new Date().toLocaleTimeString()+' '+t+'<br>'+l.innerHTML}
-function mk(id,list,cur,fn){const d=document.getElementById(id);d.innerHTML='';list.forEach(k=>{const b=document.createElement('button');b.textContent=k;if(k==cur)b.className='on';b.onclick=()=>{fn(k);mk(id,list,k,fn)};d.appendChild(b)})}
+let pair='XAU/USD',tf='15m',candles=[],source='',loading=false,ws=null,extraScore=0;
+let params=JSON.parse(localStorage.apV2||JSON.stringify(DEF));
+let paper=JSON.parse(localStorage.paperV2||'{"pnl":0,"w":0,"n":0,"open":null}');
 const $=id=>document.getElementById(id);
 const fmt=v=>(+v).toFixed(PAIRS[pair].dec);
+function log(t){$('log').innerHTML=new Date().toLocaleTimeString()+' '+t+'<br>'+$('log').innerHTML}
+function mk(id,list,cur,fn){const d=$(id);d.innerHTML='';list.forEach(k=>{const b=document.createElement('button');b.textContent=k;if(k==cur)b.className='on';b.onclick=()=>{fn(k);mk(id,list,k,fn)};d.appendChild(b)})}
+function resetPaper(){paper={pnl:0,w:0,n:0,open:null};localStorage.paperV2=JSON.stringify(paper);log('Forward test reset');analyze(true)}
 
-// ---------- TradingView chart (live, real-time, all pairs) ----------
 function drawChart(){
  $('tv').innerHTML='';
  if(!window.TradingView){$('tv').innerHTML='<div style="padding:20px;color:#ffb454">TradingView failed to load. Check internet.</div>';return}
- new TradingView.widget({container_id:'tv',autosize:true,symbol:PAIRS[pair].tv,interval:TF[tf].tv,theme:'dark',style:'1',locale:'en',toolbar_bg:'#11151d',enable_publishing:false,hide_side_toolbar:true,allow_symbol_change:false,studies:['MASimple@tv-basicstudies','RSI@tv-basicstudies'],timezone:'Etc/UTC'});
+ new TradingView.widget({container_id:'tv',autosize:true,symbol:PAIRS[pair].tv,interval:TF[tf].tv,theme:'dark',style:'1',locale:'en',enable_publishing:false,hide_side_toolbar:true,allow_symbol_change:false,timezone:'Etc/UTC'});
 }
 
-// ---------- Data for our analysis ----------
 function norm(rows){
  if(!Array.isArray(rows)){rows=rows&&(rows.candles||rows.data||rows.bars||rows.items||rows.result)}
  if(!Array.isArray(rows))return [];
@@ -95,7 +85,7 @@ async function getJSON(u){const r=await fetch(u);if(!r.ok)throw new Error(r.stat
 async function fetchCandles(){
  const P=PAIRS[pair];
  if(P.b){try{const j=await getJSON(`https://api.binance.com/api/v3/klines?symbol=${P.b}&interval=${TF[tf].b}&limit=1000`);const c=norm(j);if(c.length>50)return {c,src:'Binance live'}}catch(e){}}
- try{const j=await getJSON(`https://biquote.io/api/${P.q||P.b}/ohlc?interval=${TF[tf].b}&limit=500`);const c=norm(j);if(c.length>50)return {c,src:'Biquote live'}}catch(e){}
+ try{const j=await getJSON(`https://biquote.io/api/${P.q||P.b}/ohlc?interval=${TF[tf].b}&limit=500`);const c=norm(j);if(c.length>50)return {c,src:'Biquote'}}catch(e){}
  return {c:[],src:'NONE'}
 }
 function connectWS(){
@@ -107,43 +97,62 @@ function connectWS(){
    const c={time:Math.floor(k.t/1000),open:+k.o,high:+k.h,low:+k.l,close:+k.c,vol:+k.v};
    const last=candles[candles.length-1];
    if(c.time===last.time)candles[candles.length-1]=c;else if(c.time>last.time)candles.push(c);
-   if(k.x||Math.random()<.2)analyze(false)};
+   if(k.x||Math.random()<.15)analyze(false)};
  }catch(e){}
 }
 
-// ---------- Indicators ----------
+// Extra data: crypto funding rate, dollar strength proxy for gold/fx
+async function loadExtra(){
+ const P=PAIRS[pair];extraScore=0;let html='';
+ try{
+  if(P.kind=='crypto'){
+   const j=await getJSON(`https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${P.b}`);
+   const fr=+j.lastFundingRate*100;
+   extraScore=fr>0.05?-0.5:fr<-0.02?0.5:0;
+   html=`<div class="row"><span>Funding rate</span><span class="${extraScore>0?'buy':extraScore<0?'sell':''}">${fr.toFixed(4)}%</span></div><div style="font-size:11px">High positive funding means crowded longs (bearish lean). Negative means crowded shorts (bullish lean).</div>`;
+  }else if(P.kind=='gold'||P.kind=='fx'){
+   const j=await getJSON('https://biquote.io/api/EURUSD/ohlc?interval=1h&limit=60');
+   const c=norm(j);
+   if(c.length>30){
+    const a=c[c.length-1].close,b=c[c.length-24>0?c.length-24:0].close,ch=(a-b)/b*100;
+    const usd=-ch;
+    if(P.kind=='gold')extraScore=usd>0.3?-0.5:usd<-0.3?0.5:0;
+    html=`<div class="row"><span>Dollar trend (24h, from EUR/USD)</span><span class="${usd>0?'sell':'buy'}">${usd>0?'Dollar stronger':'Dollar weaker'} (${usd.toFixed(2)}%)</span></div><div style="font-size:11px">A stronger dollar usually pressures gold.</div>`;
+   }
+  }
+ }catch(e){}
+ $('extra').innerHTML=html||'<span class="warn">No free extra data for this pair. Check news and calendar yourself (Fed, CPI, jobs).</span><div style="font-size:11px;margin-top:4px">Always check the economic calendar before trading.</div>';
+}
+
 function ema(a,n){const k=2/(n+1);let e=a[0];return a.map(v=>e=v*k+e*(1-k))}
 function rsi(a,n){let g=0,l=0,o=[50];for(let i=1;i<a.length;i++){const d=a[i]-a[i-1];g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n;o.push(l==0?100:100-100/(1+g/l))}return o}
 function atr(c,n){let a=0,o=[0];for(let i=1;i<c.length;i++){const tr=Math.max(c[i].high-c[i].low,Math.abs(c[i].high-c[i-1].close),Math.abs(c[i].low-c[i-1].close));a=(a*(n-1)+tr)/n;o.push(a)}return o}
 function macd(a){const e12=ema(a,12),e26=ema(a,26),m=e12.map((v,i)=>v-e26[i]),s=ema(m,9);return m.map((v,i)=>v-s[i])}
 function sma(a,n){return a.map((_,i)=>i<n-1?a[i]:a.slice(i-n+1,i+1).reduce((x,y)=>x+y,0)/n)}
-
-// ---------- Multi-factor score: -100 (strong sell) .. +100 (strong buy) ----------
-function scoreAt(c,i,ind,p){
- const cl=c[i].close,f=[];
- // 1 Trend: fast vs slow EMA and price vs slow EMA
- let t=0;if(ind.f[i]>ind.s[i])t+=.5;else t-=.5;if(cl>ind.s[i])t+=.5;else t-=.5;f.push(['Trend (EMA)',t]);
- // 2 Momentum: RSI distance from 50, capped
- const r=ind.r[i];f.push(['Momentum (RSI)',Math.max(-1,Math.min(1,(r-50)/25))]);
- // 3 MACD histogram direction and strength
- const h=ind.m[i],hp=ind.m[i-1]||0;let mc=(h>0?.5:-.5)+(h>hp?.5:-.5);f.push(['MACD',mc]);
- // 4 Volatility breakout vs 20-bar range
- const hi=Math.max(...c.slice(Math.max(0,i-20),i).map(x=>x.high)),lo=Math.min(...c.slice(Math.max(0,i-20),i).map(x=>x.low));
- f.push(['Breakout (20 bars)',cl>hi?1:cl<lo?-1:((cl-lo)/(hi-lo||1)-.5)]);
- // 5 Candle pressure: last 5 candles, close position inside range
- let cp=0;for(let k=Math.max(0,i-4);k<=i;k++){const rg=c[k].high-c[k].low||1;cp+=((c[k].close-c[k].low)/rg-.5)*2}f.push(['Candle pressure',Math.max(-1,Math.min(1,cp/5*1.5))]);
- // 6 Volume-weighted push (falls back to 0 when no volume)
- let vp=0;const v0=c[i].vol||0,va=ind.v[i]||0;if(v0&&va){vp=(c[i].close>c[i].open?1:-1)*Math.min(1,v0/va/1.5)}f.push(['Volume push',vp]);
- const w=[1.2,1,1,1,.9,.7];let s=0,ws=0;f.forEach((x,k)=>{s+=x[1]*w[k];ws+=w[k]});
- return {score:s/ws*100,factors:f};
-}
 function indicators(c,p){const cl=c.map(x=>x.close);return {f:ema(cl,p.fast),s:ema(cl,p.slow),r:rsi(cl,p.rsi),a:atr(c,14),m:macd(cl),v:sma(c.map(x=>x.vol||0),20)}}
 
-// ---------- Signals: score must cross the threshold, with agreeing trend ----------
+function scoreAt(c,i,ind,withExtra){
+ const cl=c[i].close,f=[];
+ let t=0;t+=ind.f[i]>ind.s[i]?.5:-.5;t+=cl>ind.s[i]?.5:-.5;f.push(['Trend (EMA)',t]);
+ f.push(['Momentum (RSI)',Math.max(-1,Math.min(1,(ind.r[i]-50)/25))]);
+ const h=ind.m[i],hp=ind.m[i-1]||0;f.push(['MACD',(h>0?.5:-.5)+(h>hp?.5:-.5)]);
+ const w20=c.slice(Math.max(0,i-20),i),hi=Math.max(...w20.map(x=>x.high)),lo=Math.min(...w20.map(x=>x.low));
+ f.push(['Breakout (20 bars)',cl>hi?1:cl<lo?-1:((cl-lo)/(hi-lo||1)-.5)]);
+ let cp=0;for(let k=Math.max(0,i-4);k<=i;k++){const rg=c[k].high-c[k].low||1;cp+=((c[k].close-c[k].low)/rg-.5)*2}
+ f.push(['Candle pressure',Math.max(-1,Math.min(1,cp/5*1.5))]);
+ let vp=0;const v0=c[i].vol||0,va=ind.v[i]||0;if(v0&&va)vp=(c[i].close>c[i].open?1:-1)*Math.min(1,v0/va/1.5);
+ f.push(['Volume push',vp]);
+ const w=[1.2,1,1,1,.9,.7];let s=0,ws=0;f.forEach((x,k)=>{s+=x[1]*w[k];ws+=w[k]});
+ let score=s/ws*100;
+ if(withExtra){score+=extraScore*20;f.push(['Extra data (live only)',extraScore])}
+ return {score:Math.max(-100,Math.min(100,score)),factors:f};
+}
+
+// Signals use only price factors, so backtest and forward test are fair
 function signals(c,p){
  const ind=indicators(c,p),out=[];let prev=0;
  for(let i=40;i<c.length;i++){
-  const sc=scoreAt(c,i,ind,p).score;let d=0;
+  const sc=scoreAt(c,i,ind,false).score;let d=0;
   if(sc>=p.thr&&prev<p.thr&&ind.f[i]>ind.s[i])d=1;
   if(sc<=-p.thr&&prev>-p.thr&&ind.f[i]<ind.s[i])d=-1;
   prev=sc;
@@ -159,7 +168,7 @@ function backtest(c,p){
  return {pnl:eq,n,wr:n?w/n:0,dd}
 }
 
-// ---------- Paper trading (stores its own pair/timeframe, checks every candle high/low) ----------
+// Forward test: trade stores its own pair and timeframe, SL/TP checked on every candle high/low
 function forward(out){
  const o=paper.open;
  if(o&&(o.pair!==pair||o.tf!==tf))return;
@@ -172,19 +181,15 @@ function forward(out){
  }
  if(!paper.open){
   const l=out[out.length-1];
-  if(l&&l.i>=candles.length-2){
-   paper.open={...l,pair,tf,rr:params.rr};
-   log('Trade opened '+(l.d>0?'BUY':'SELL')+' '+pair+' @ '+fmt(l.entry))
-  }
+  if(l&&l.i>=candles.length-2){paper.open={...l,pair,tf,rr:params.rr};log('Trade opened '+(l.d>0?'BUY':'SELL')+' '+pair+' @ '+fmt(l.entry))}
  }
- localStorage.paperPro1=JSON.stringify(paper);
+ localStorage.paperV2=JSON.stringify(paper);
 }
 
-// ---------- Main analysis and display ----------
 function analyze(full){
  if(candles.length<80)return;
  const {out,ind}=signals(candles,params),i=candles.length-1;
- const sc=scoreAt(candles,i,ind,params);
+ const sc=scoreAt(candles,i,ind,true);
  const buyPct=Math.round((sc.score+100)/2);
  $('momBar').style.width=buyPct+'%';
  $('mom').innerHTML=`<span class="buy">BUY ${buyPct}%</span> / <span class="sell">SELL ${100-buyPct}%</span>`;
@@ -211,17 +216,18 @@ function show(px){
  $('wr').textContent=`${paper.n} trades, win ${paper.n?(paper.w/paper.n*100).toFixed(0):0}%`;
  const o=paper.open;
  if(o){
-  const live=o.pair===pair&&o.tf===tf&&px?((px-o.entry)*o.d/Math.abs(o.entry-o.sl)):null;
-  $('op').textContent=(o.d>0?'BUY ':'SELL ')+o.pair;$('op').className=o.d>0?'buy':'sell';
-  $('opd').textContent=`Entry ${(+o.entry).toFixed(PAIRS[o.pair].dec)} SL ${(+o.sl).toFixed(PAIRS[o.pair].dec)} TP ${(+o.tp).toFixed(PAIRS[o.pair].dec)}`+(live!==null?` | Live ${live>=0?'+':''}${live.toFixed(2)}R`:' | (other pair)');
+  const same=o.pair===pair&&o.tf===tf;
+  const live=same&&px?((px-o.entry)*o.d/Math.abs(o.entry-o.sl)):null;
+  $('op').textContent=(o.d>0?'BUY ':'SELL ')+o.pair+' '+o.tf;$('op').className=o.d>0?'buy':'sell';
+  $('opd').textContent=`Entry ${(+o.entry).toFixed(PAIRS[o.pair].dec)} SL ${(+o.sl).toFixed(PAIRS[o.pair].dec)} TP ${(+o.tp).toFixed(PAIRS[o.pair].dec)}`+(live!==null?` | Live ${live>=0?'+':''}${live.toFixed(2)}R`:' | open on another pair/timeframe');
  }else{$('op').textContent='None';$('op').className='';$('opd').textContent='Waiting for a signal'}
  $('ai').textContent=`${params.fast}/${params.slow}`;
  $('aid').textContent=`RSI ${params.rsi}, ATR x${(+params.atr).toFixed(1)}, RR ${(+params.rr).toFixed(1)}, threshold ${params.thr}`;
 }
 
-// ---------- Honest auto-tuning: choose on TRAIN, confirm once on untouched TEST ----------
+// Honest tuning: choose on TRAIN part only, confirm once on untouched TEST part
 function tune(){
- if(candles.length<300)return;
+ if(candles.length<300){log('Not enough data to tune');return}
  const cut=Math.floor(candles.length*.7),train=candles.slice(0,cut),test=candles.slice(cut);
  let best=null,bestTrain=backtest(train,params).pnl,tried=0;
  for(let k=0;k<40;k++){
@@ -232,19 +238,18 @@ function tune(){
  }
  if(best){
   const t=backtest(test,best),cur=backtest(test,params);
-  if(t.pnl>0&&t.pnl>cur.pnl&&t.n>=4){params=best;localStorage.apPro1=JSON.stringify(params);log('Tuning: new settings accepted, confirmed on unseen data ('+t.pnl.toFixed(1)+'R)')}
+  if(t.pnl>0&&t.pnl>cur.pnl&&t.n>=4){params=best;localStorage.apV2=JSON.stringify(params);log('Tuning: new settings accepted, confirmed on unseen data ('+t.pnl.toFixed(1)+'R)')}
   else log('Tuning: best of '+tried+' failed on unseen data, kept current');
  }else log('Tuning: tried '+tried+' sets, none beat current');
  analyze(true);
 }
 
-// ---------- Load ----------
 async function load(first){
  if(loading)return;loading=true;
  try{
   const {c,src}=await fetchCandles();
   if(!c.length){
-   $('feed').innerHTML='<span class="warn">No data feed for '+pair+' right now. The chart above is live, but signals and paper trades are paused for this pair.</span>';
+   $('feed').innerHTML='<span class="warn">No analysis feed for '+pair+' right now. The chart is live, but signals are paused.</span>';
    candles=[];$('sig').textContent='NO DATA';$('sig').className='warn';$('sigd').textContent='Analysis paused';
   }else{
    candles=c;source=src;
@@ -254,9 +259,9 @@ async function load(first){
  }catch(e){$('feed').textContent='Error: '+e.message}
  loading=false;
 }
-function switchView(){drawChart();candles=[];load(true);connectWS()}
+function switchView(){drawChart();candles=[];load(true);connectWS();loadExtra()}
 mk('pairs',Object.keys(PAIRS),pair,k=>{pair=k;switchView()});
 mk('tfs',Object.keys(TF),tf,k=>{tf=k;switchView()});
-window.addEventListener('load',()=>{switchView();setInterval(()=>load(false),20000);setInterval(tune,3600000)});
-log('Started. Tuning runs every hour while this page is open.');
+window.addEventListener('load',()=>{switchView();setInterval(()=>load(false),20000);setInterval(loadExtra,300000);setInterval(tune,3600000)});
+log('Started. Backtest = past data. Forward test = live paper trades while this page is open.');
 </script></body></html>
