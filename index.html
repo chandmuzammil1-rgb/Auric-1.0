@@ -17,14 +17,15 @@ table{width:100%;font-size:12px;border-collapse:collapse}td,th{padding:5px;text-
 td:first-child,th:first-child{text-align:left}tr.t{border-top:1px solid #333}
 .w{color:#4caf50}.l{color:#f44336}.note{font-size:11px;color:#e0a030}
 #chart{height:420px}.hid{display:none}
+#sig{background:#1d1d1d;border-radius:8px;padding:12px;margin:10px 0;font-size:15px}
 </style></head><body>
 <h2>Gold Liquidity Bot</h2>
 <div class="tabs"><button class="on" data-t="a">Backtest</button><button data-t="b">Chart</button><button data-t="c">Live</button></div>
 
 <div id="a" class="p">
-<div class="note">Levels: prev day high/low, H4 FVG, Asia/London/NY highs and lows. At a level the highest-volume 5m candle is marked. Sweep: its high/low is swept and a candle closes back. Breakout: a candle closes beyond it with volume 1.5x the last 20. Each trade is checked against daily bias, daily trend and buyer/seller pressure. Demo first. No MT5 link in a browser.</div><br>
-<label>5m CSV: time,open,high,low,close,volume (UTC)<input type="file" id="f" accept=".csv"></label>
-<div id="st" class="note"></div>
+<div class="note">Levels: prev day high/low, H4 FVG, Asia/London/NY highs and lows. At a level the highest-volume 5m candle is marked. Sweep: its high/low is swept and a candle closes back. Breakout: a candle closes beyond it with volume 1.5x the last 20. Each trade is checked against daily bias, daily trend and buyer/seller pressure. Demo first.</div><br>
+<label>5m CSV (optional): time,open,high,low,close,volume (UTC)<input type="file" id="f" accept=".csv"></label>
+<div id="st" class="note">Or load free data from the Live tab.</div>
 <div class="g">
 <label>Start<input type="date" id="sd"></label><label>End<input type="date" id="ed"></label>
 <label>Lot (oz per lot)<input type="number" id="lot" value="100"></label>
@@ -41,14 +42,21 @@ td:first-child,th:first-child{text-align:left}tr.t{border-top:1px solid #333}
 <div class="g">
 <div class="c"><p>Trades</p><b id="n">0</b></div><div class="c"><p>Win rate</p><b id="wr">0</b></div>
 <div class="c"><p>Total R</p><b id="tr2">0</b></div><div class="c"><p>Profit $</p><b id="pf">0</b></div>
-<div class="c"><p>Max drawdown $</p><b id="dd">0</b></div><div class="c"><p>Latest signal</p><b id="sg" style="font-size:13px">-</b></div>
+<div class="c"><p>Max drawdown $</p><b id="dd">0</b></div><div class="c"><p>Last trade</p><b id="sg" style="font-size:13px">-</b></div>
 </div><br>
 <table><thead><tr><th>Time</th><th>Type</th><th>Entry</th><th>R</th><th>$</th></tr></thead><tbody id="tb"></tbody></table>
 </div></div>
 
 <div id="b" class="hid"><div id="chart"></div><div class="p note">Tap a trade in the Backtest list to see its entry, stop and target here.</div></div>
 
-<div id="c" class="hid"><iframe src="https://s.tradingview.com/widgetembed/?symbol=OANDA%3AXAUUSD&interval=5&theme=dark&style=1" style="width:100%;height:520px;border:0"></iframe></div>
+<div id="c" class="hid p">
+<div class="note">Free live data from Binance (PAXG/USDT, a gold-backed token). It tracks gold closely but is not exactly XAUUSD and trades 24/7. Settings come from the Backtest tab.</div><br>
+<label>History to load<select id="days"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">180 days</option><option value="365">365 days</option></select></label>
+<button class="run" id="go">Load data and start live signals</button>
+<div id="ls" class="note"></div>
+<div id="sig">No signal yet</div>
+<iframe src="https://s.tradingview.com/widgetembed/?symbol=OANDA%3AXAUUSD&interval=5&theme=dark&style=1" style="width:100%;height:480px;border:0"></iframe>
+</div>
 
 <script>
 const $=id=>document.getElementById(id);
@@ -57,8 +65,9 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
   ['a','b','c'].forEach(i=>$(i).classList.toggle('hid',i!=b.dataset.t));
   if(b.dataset.t=='b'&&chart)chart.applyOptions({width:$('chart').clientWidth});
 });
-let rows=[],T=[],chart,cs,lines=[];
+let rows=[],T=[],chart,cs,lines=[],lastAlert=0,liveTimer=null;
 const dk=t=>new Date(t*1000).toISOString().slice(0,10);
+function setStatus(){$('st').textContent=rows.length?rows.length+' candles, '+dk(rows[0].t)+' to '+dk(rows[rows.length-1].t):'No data'}
 $('f').onchange=e=>{
   const r=new FileReader();
   r.onload=ev=>{
@@ -73,8 +82,7 @@ $('f').onchange=e=>{
       if(isNaN(t)||isNaN(h)||isNaN(l))continue;
       rows.push({t,o,h,l,c,v});
     }
-    rows.sort((a,b)=>a.t-b.t);
-    $('st').textContent=rows.length?rows.length+' candles, '+dk(rows[0].t)+' to '+dk(rows[rows.length-1].t):'No valid rows';
+    rows.sort((a,b)=>a.t-b.t);setStatus();
   };
   r.readAsText(e.target.files[0]);
 };
@@ -108,21 +116,15 @@ function daily(){
   const m=new Map(),D=agg(86400);let e=null;
   D.forEach((d,i)=>{
     e=e===null?d.c:e+(d.c-e)*2/51;
-    let bias;
-    const pv=D[i-1];
-    if(pv&&d.c>pv.h)bias=1;
-    else if(pv&&d.c<pv.l)bias=-1;
-    else bias=d.c>(d.h+d.l)/2?1:-1;
+    let bias;const pv=D[i-1];
+    if(pv&&d.c>pv.h)bias=1;else if(pv&&d.c<pv.l)bias=-1;else bias=d.c>(d.h+d.l)/2?1:-1;
     m.set(d.t+86400,{bias,trend:d.c>e?1:-1});
   });
   return m;
 }
 function pressure(R,i){
   let s=0;
-  for(let q=Math.max(0,i-11);q<=i;q++){
-    const k=R[q],rg=(k.h-k.l)||1;
-    s+=k.v*(k.c-k.o)/rg;
-  }
+  for(let q=Math.max(0,i-11);q<=i;q++){const k=R[q],rg=(k.h-k.l)||1;s+=k.v*(k.c-k.o)/rg}
   return s>0?1:-1;
 }
 function bt(P){
@@ -161,8 +163,7 @@ function bt(P){
     if(P.bias&&P.bias!=dir)continue;
     const x=DI.get(Math.floor(b.t/86400)*86400);
     let score=0;
-    if(x){score=(x.bias==dir?1:0)+(x.trend==dir?1:0)+(pressure(R,i)==dir?1:0)}
-    else score=0;
+    if(x)score=(x.bias==dir?1:0)+(x.trend==dir?1:0)+(pressure(R,i)==dir?1:0);
     if(P.al>0&&score<P.al)continue;
     const en=b.c;
     let sp;
@@ -183,19 +184,26 @@ function bt(P){
       if(side=='buy'){if(k.l<=sp){res=-1;break}if(k.h>=tg){res=rr;break}}
       else{if(k.h>=sp){res=-1;break}if(k.l<=tg){res=rr;break}}
     }
-    if(res===null)continue;
+    if(res===null){
+      if(P.live&&i>=R.length-3)out.push({t:b.t,x:b.t,side,kind,score,en,sp,tg,r:0,usd:0,live:true,rr});
+      continue;
+    }
     out.push({t:b.t,x:R[j].t,side,kind,score,en,sp,tg,r:res,usd:res*risk*P.lot});
     i=j;
   }
   return out;
 }
-$('run').onclick=()=>{
-  $('err').textContent='';
-  if(!rows.length){$('err').textContent='Upload CSV first';return}
-  if(!$('sd').value||!$('ed').value){$('err').textContent='Set both dates';return}
-  const P={s:Date.parse($('sd').value+'T00:00:00Z')/1000,e:Date.parse($('ed').value+'T23:59:59Z')/1000,
+function params(){
+  return {s:$('sd').value?Date.parse($('sd').value+'T00:00:00Z')/1000:0,
+    e:$('ed').value?Date.parse($('ed').value+'T23:59:59Z')/1000:1e12,
     lot:+$('lot').value,rr:+$('tg').value,al:+$('al').value,bias:+$('bias').value,mode:$('mode').value,
     news:$('news').value.split(',').map(x=>x.trim()).filter(x=>/^\d+:\d+$/.test(x))};
+}
+$('run').onclick=()=>{
+  $('err').textContent='';
+  if(!rows.length){$('err').textContent='Upload CSV or load data from the Live tab first';return}
+  if(!$('sd').value||!$('ed').value){$('err').textContent='Set both dates';return}
+  const P=params();
   const bal=+$('bal').value;
   T=bt(P);
   const n=T.length,w=T.filter(t=>t.r>0).length;
@@ -204,7 +212,7 @@ $('run').onclick=()=>{
   $('tr2').textContent=T.reduce((s,t)=>s+t.r,0).toFixed(1);
   $('pf').textContent=Math.round(eq-bal).toLocaleString();$('dd').textContent=Math.round(dd).toLocaleString();
   const last=T[T.length-1];
-  $('sg').textContent=last?last.side.toUpperCase()+' '+last.kind+' '+last.score+'/3 @ '+last.en.toFixed(2)+' SL '+last.sp.toFixed(2)+' TP '+last.tg.toFixed(2):'-';
+  $('sg').textContent=last?last.side.toUpperCase()+' '+last.kind+' '+last.score+'/3 @ '+last.en.toFixed(2):'-';
   $('tb').innerHTML=T.map((t,i)=>`<tr class="t" onclick="show(${i})"><td>${new Date(t.t*1000).toISOString().slice(5,16).replace('T',' ')}</td><td>${t.side} ${t.kind} ${t.score}/3</td><td>${t.en.toFixed(2)}</td><td class="${t.r>0?'w':'l'}">${t.r.toFixed(1)}</td><td class="${t.r>0?'w':'l'}">${Math.round(t.usd)}</td></tr>`).join('');
   $('res').classList.remove('hid');
   draw();
@@ -224,5 +232,75 @@ window.show=i=>{
   [[t.en,'#ccc','Entry'],[t.sp,'#f44336','SL'],[t.tg,'#4caf50','TP']].forEach(x=>lines.push(cs.createPriceLine({price:x[0],color:x[1],lineWidth:1,title:x[2]})));
   document.querySelector('[data-t=b]').click();
   chart.timeScale().setVisibleRange({from:t.t-3*3600,to:t.x+2*3600});
+};
+
+/* ---------- free live data: Binance PAXGUSDT ---------- */
+const BASES=['https://api.binance.com','https://data-api.binance.vision'];
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function kl(end){
+  let err;
+  for(const b of BASES){
+    try{
+      const r=await fetch(b+'/api/v3/klines?symbol=PAXGUSDT&interval=5m&limit=1000'+(end?'&endTime='+end:''));
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      return await r.json();
+    }catch(e){err=e}
+  }
+  throw err;
+}
+const conv=a=>a.map(k=>({t:Math.floor(k[0]/1000),o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
+function merge(newRows){
+  const m=new Map(rows.map(r=>[r.t,r]));
+  newRows.forEach(r=>m.set(r.t,r));
+  rows=[...m.values()].sort((a,b)=>a.t-b.t);
+}
+function beep(){
+  try{
+    const c=new (window.AudioContext||window.webkitAudioContext)(),o=c.createOscillator();
+    o.connect(c.destination);o.frequency.value=880;o.start();setTimeout(()=>o.stop(),500);
+  }catch(e){}
+  if(navigator.vibrate)navigator.vibrate([200,100,200]);
+}
+async function tick(){
+  try{
+    const a=conv(await kl());
+    const now=Date.now()/1000;
+    merge(a.filter(r=>r.t+300<=now));      // closed candles only
+    setStatus();
+    const P=params();P.s=0;P.e=1e12;P.live=true;
+    const all=bt(P);
+    const last=rows[rows.length-1];
+    const s=all.filter(t=>t.live&&t.t>=last.t-300).pop();
+    $('ls').textContent='Updated '+new Date().toLocaleTimeString()+'  last price '+last.c.toFixed(2);
+    if(s){
+      $('sig').innerHTML='<b class="'+(s.side=='buy'?'w':'l')+'">'+s.side.toUpperCase()+' ('+s.kind+', score '+s.score+'/3)</b><br>Entry '+s.en.toFixed(2)+'<br>Stop '+s.sp.toFixed(2)+'<br>Target '+s.tg.toFixed(2)+'<br><span class="note">Signal candle '+new Date(s.t*1000).toISOString().slice(5,16).replace('T',' ')+' UTC</span>';
+      if(s.t!=lastAlert){
+        lastAlert=s.t;beep();
+        if(window.Notification&&Notification.permission=='granted')new Notification('Gold '+s.side.toUpperCase()+' @ '+s.en.toFixed(2));
+      }
+    }else if(!lastAlert){$('sig').textContent='No signal right now. Watching...'}
+  }catch(e){$('ls').textContent='Data error: '+e.message}
+}
+$('go').onclick=async()=>{
+  if(window.Notification&&Notification.permission=='default')Notification.requestPermission();
+  const days=+$('days').value,target=Date.now()-days*86400000;
+  let end=null,all=[];
+  try{
+    for(let n=0;n<400;n++){
+      const a=conv(await kl(end));
+      if(!a.length)break;
+      all=a.concat(all);
+      end=a[0].t*1000-1;
+      $('ls').textContent='Loading... '+all.length+' candles';
+      if(end<target)break;
+      await sleep(120);
+    }
+  }catch(e){$('ls').textContent='Data error: '+e.message+'. If Binance is blocked on your network, try a VPN.';return}
+  merge(all);setStatus();
+  const t0=rows[0].t,t1=rows[rows.length-1].t;
+  $('sd').value=dk(t0);$('ed').value=dk(t1);
+  if(liveTimer)clearInterval(liveTimer);
+  await tick();
+  liveTimer=setInterval(tick,30000);
 };
 </script></body></html>
